@@ -27,8 +27,12 @@ Instead of manually checking Solscan or writing scripts, just ask your AI:
 | `get_token_info` | Full token details with price history, socials, DEX liquidity |
 | `get_recent_trades` | Recent swaps/trades from a wallet (buy/sell history) |
 | `get_trending_tokens` | Currently trending Solana tokens from DexScreener |
-| `get_new_pairs` | 🆕 Find newly launched tokens (just listed!) |
+| `get_new_pairs` | Find newly launched tokens (just listed!) |
 | `analyze_token` | **Full risk analysis** — see below |
+| `check_bundled_launch` | 🎯 Detect sniper/insider bundled buys at launch |
+| `get_creator_tokens` | 🕵️ Find other tokens by same creator (rug history) |
+| `get_whale_transactions` | 🐋 Track large buy/sell transactions |
+| `get_swap_quote` | 💱 Get Jupiter swap quotes |
 
 ### 📊 Enhanced Token Info
 

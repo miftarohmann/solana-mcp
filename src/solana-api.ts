@@ -82,6 +82,43 @@ export interface LPStatus {
   lpBurnPercentage?: number;
 }
 
+export interface BundleCheck {
+  isBundled: boolean;
+  bundleCount: number;
+  sameBlockBuys: number;
+  firstBuyersCount: number;
+  suspiciousWallets: string[];
+  details: string;
+}
+
+export interface CreatorToken {
+  mint: string;
+  symbol: string;
+  name: string;
+  createdAt?: Date;
+  currentPrice?: number;
+  isRugged?: boolean;
+}
+
+export interface WhaleTransaction {
+  signature: string;
+  timestamp: number;
+  type: 'buy' | 'sell';
+  wallet: string;
+  tokenAmount: number;
+  solAmount: number;
+  usdValue?: number;
+}
+
+export interface SwapQuote {
+  inputMint: string;
+  outputMint: string;
+  inputAmount: number;
+  outputAmount: number;
+  priceImpact: number;
+  route: string;
+}
+
 export interface NewPair {
   tokenAddress: string;
   tokenSymbol: string;
@@ -586,6 +623,294 @@ export async function getNewPairs(limit: number = 10): Promise<NewPair[]> {
     return pairs.sort((a, b) => a.ageMinutes - b.ageMinutes);
   } catch (error) {
     return [];
+  }
+}
+
+// Check for bundled/sniper buys at launch
+export async function checkBundledLaunch(mintAddress: string): Promise<BundleCheck> {
+  try {
+    // Get first transactions for this token
+    const response = await axios.get(
+      `${HELIUS_API}/addresses/${mintAddress}/transactions`,
+      {
+        params: {
+          'api-key': HELIUS_API_KEY,
+          limit: 50,
+        },
+      }
+    );
+
+    const transactions = response.data || [];
+    if (transactions.length === 0) {
+      return {
+        isBundled: false,
+        bundleCount: 0,
+        sameBlockBuys: 0,
+        firstBuyersCount: 0,
+        suspiciousWallets: [],
+        details: 'No transactions found',
+      };
+    }
+
+    // Group by slot (same block)
+    const slotGroups: { [slot: number]: any[] } = {};
+    const buyerWallets: Set<string> = new Set();
+    
+    for (const tx of transactions) {
+      const slot = tx.slot;
+      if (!slotGroups[slot]) {
+        slotGroups[slot] = [];
+      }
+      slotGroups[slot].push(tx);
+      
+      // Track buyers
+      if (tx.type === 'SWAP' || tx.events?.swap) {
+        const feePayer = tx.feePayer;
+        if (feePayer) buyerWallets.add(feePayer);
+      }
+    }
+
+    // Find slots with multiple transactions (potential bundles)
+    let bundleCount = 0;
+    let sameBlockBuys = 0;
+    const suspiciousWallets: string[] = [];
+
+    for (const [slot, txs] of Object.entries(slotGroups)) {
+      if (txs.length >= 3) {
+        bundleCount++;
+        sameBlockBuys += txs.length;
+        // Get unique wallets in this bundle
+        const walletsInSlot = new Set(txs.map((t: any) => t.feePayer).filter(Boolean));
+        suspiciousWallets.push(...Array.from(walletsInSlot).slice(0, 3) as string[]);
+      }
+    }
+
+    const isBundled = bundleCount > 0 || sameBlockBuys >= 5;
+    
+    let details = '';
+    if (isBundled) {
+      details = `⚠️ Detected ${bundleCount} potential bundles with ${sameBlockBuys} same-block transactions`;
+    } else {
+      details = '✅ No obvious bundling detected';
+    }
+
+    return {
+      isBundled,
+      bundleCount,
+      sameBlockBuys,
+      firstBuyersCount: buyerWallets.size,
+      suspiciousWallets: [...new Set(suspiciousWallets)].slice(0, 5),
+      details,
+    };
+  } catch (error) {
+    return {
+      isBundled: false,
+      bundleCount: 0,
+      sameBlockBuys: 0,
+      firstBuyersCount: 0,
+      suspiciousWallets: [],
+      details: 'Error checking bundle status',
+    };
+  }
+}
+
+// Get other tokens created by the same creator
+export async function getCreatorTokens(mintAddress: string): Promise<{
+  creator: string | null;
+  tokens: CreatorToken[];
+}> {
+  try {
+    // Get mint authority or first transaction signer as creator
+    const authResponse = await axios.post(HELIUS_RPC, {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'getAccountInfo',
+      params: [mintAddress, { encoding: 'jsonParsed' }],
+    });
+
+    let creator = authResponse.data.result?.value?.data?.parsed?.info?.mintAuthority;
+    
+    // If mint authority is revoked, try to get from first transaction
+    if (!creator) {
+      const txResponse = await axios.get(
+        `${HELIUS_API}/addresses/${mintAddress}/transactions`,
+        {
+          params: {
+            'api-key': HELIUS_API_KEY,
+            limit: 1,
+          },
+        }
+      );
+      creator = txResponse.data?.[0]?.feePayer;
+    }
+
+    if (!creator) {
+      return { creator: null, tokens: [] };
+    }
+
+    // Search for other tokens this creator has made
+    // This is a simplified approach - in reality you'd need more sophisticated tracking
+    const tokens: CreatorToken[] = [];
+
+    // Get creator's transaction history to find token creations
+    const creatorTxs = await axios.get(
+      `${HELIUS_API}/addresses/${creator}/transactions`,
+      {
+        params: {
+          'api-key': HELIUS_API_KEY,
+          limit: 100,
+          type: 'UNKNOWN', // Token creations
+        },
+      }
+    );
+
+    const seenMints = new Set<string>();
+    seenMints.add(mintAddress); // Exclude current token
+
+    for (const tx of creatorTxs.data || []) {
+      // Look for token creation events
+      const tokenTransfers = tx.tokenTransfers || [];
+      for (const transfer of tokenTransfers) {
+        if (transfer.mint && !seenMints.has(transfer.mint)) {
+          seenMints.add(transfer.mint);
+          
+          // Get basic info about this token
+          try {
+            const tokenInfo = await getTokenInfo(transfer.mint);
+            if (tokenInfo) {
+              tokens.push({
+                mint: transfer.mint,
+                symbol: tokenInfo.symbol,
+                name: tokenInfo.name,
+                currentPrice: tokenInfo.price,
+                isRugged: tokenInfo.marketCap !== undefined && tokenInfo.marketCap < 1000,
+              });
+            }
+          } catch (e) {
+            // Skip if can't get info
+          }
+
+          if (tokens.length >= 5) break; // Limit to 5 tokens
+        }
+      }
+      if (tokens.length >= 5) break;
+    }
+
+    return { creator, tokens };
+  } catch (error) {
+    return { creator: null, tokens: [] };
+  }
+}
+
+// Get whale transactions (large buys/sells)
+export async function getWhaleTransactions(
+  mintAddress: string,
+  minSolAmount: number = 10,
+  limit: number = 10
+): Promise<WhaleTransaction[]> {
+  try {
+    // Get token info for context
+    const tokenInfo = await getTokenInfo(mintAddress);
+    const price = tokenInfo?.price || 0;
+
+    // Get recent transactions
+    const response = await axios.get(
+      `${HELIUS_API}/addresses/${mintAddress}/transactions`,
+      {
+        params: {
+          'api-key': HELIUS_API_KEY,
+          limit: 100,
+        },
+      }
+    );
+
+    const whaleTransactions: WhaleTransaction[] = [];
+
+    for (const tx of response.data || []) {
+      const swap = tx.events?.swap;
+      if (!swap) continue;
+
+      const hasNativeInput = swap.nativeInput && parseInt(swap.nativeInput.amount) > 0;
+      const hasNativeOutput = swap.nativeOutput && parseInt(swap.nativeOutput.amount) > 0;
+
+      let type: 'buy' | 'sell' = 'buy';
+      let solAmount = 0;
+      let tokenAmount = 0;
+
+      if (hasNativeInput) {
+        type = 'buy';
+        solAmount = parseInt(swap.nativeInput.amount) / 1e9;
+        const tokenOut = swap.tokenOutputs?.find((t: any) => t.mint === mintAddress);
+        if (tokenOut) {
+          tokenAmount = parseInt(tokenOut.rawTokenAmount?.tokenAmount || 0) / 
+            Math.pow(10, tokenOut.rawTokenAmount?.decimals || 9);
+        }
+      } else if (hasNativeOutput) {
+        type = 'sell';
+        solAmount = parseInt(swap.nativeOutput.amount) / 1e9;
+        const tokenIn = swap.tokenInputs?.find((t: any) => t.mint === mintAddress);
+        if (tokenIn) {
+          tokenAmount = parseInt(tokenIn.rawTokenAmount?.tokenAmount || 0) / 
+            Math.pow(10, tokenIn.rawTokenAmount?.decimals || 9);
+        }
+      }
+
+      // Filter by minimum SOL amount
+      if (solAmount >= minSolAmount) {
+        whaleTransactions.push({
+          signature: tx.signature,
+          timestamp: tx.timestamp,
+          type,
+          wallet: tx.feePayer || 'Unknown',
+          tokenAmount,
+          solAmount,
+          usdValue: price ? tokenAmount * price : undefined,
+        });
+      }
+
+      if (whaleTransactions.length >= limit) break;
+    }
+
+    return whaleTransactions;
+  } catch (error) {
+    return [];
+  }
+}
+
+// Get Jupiter swap quote
+export async function getSwapQuote(
+  inputMint: string,
+  outputMint: string,
+  amount: number,
+  slippage: number = 1
+): Promise<SwapQuote | null> {
+  try {
+    // Amount in lamports/smallest unit
+    const response = await axios.get(
+      `https://quote-api.jup.ag/v6/quote`,
+      {
+        params: {
+          inputMint,
+          outputMint,
+          amount: Math.floor(amount),
+          slippageBps: slippage * 100,
+        },
+      }
+    );
+
+    const quote = response.data;
+    if (!quote) return null;
+
+    return {
+      inputMint: quote.inputMint,
+      outputMint: quote.outputMint,
+      inputAmount: parseInt(quote.inAmount) / 1e9,
+      outputAmount: parseInt(quote.outAmount) / 1e9,
+      priceImpact: parseFloat(quote.priceImpactPct) || 0,
+      route: quote.routePlan?.map((r: any) => r.swapInfo?.label).join(' → ') || 'Direct',
+    };
+  } catch (error) {
+    return null;
   }
 }
 

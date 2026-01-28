@@ -13,6 +13,10 @@ import {
   getTrendingTokens,
   analyzeToken,
   getNewPairs,
+  checkBundledLaunch,
+  getCreatorTokens,
+  getWhaleTransactions,
+  getSwapQuote,
 } from './solana-api.js';
 
 // Create MCP server
@@ -115,6 +119,82 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
             description: 'Number of pairs to return (default: 10)',
           },
         },
+      },
+    },
+    {
+      name: 'check_bundled_launch',
+      description: 'Detect if a token had bundled/sniper buys at launch (insider trading detection)',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          mint_address: {
+            type: 'string',
+            description: 'Token mint address to check',
+          },
+        },
+        required: ['mint_address'],
+      },
+    },
+    {
+      name: 'get_creator_tokens',
+      description: 'Find other tokens created by the same creator/dev wallet (check rug history)',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          mint_address: {
+            type: 'string',
+            description: 'Token mint address to find creator',
+          },
+        },
+        required: ['mint_address'],
+      },
+    },
+    {
+      name: 'get_whale_transactions',
+      description: 'Get large buy/sell transactions for a token (whale tracking)',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          mint_address: {
+            type: 'string',
+            description: 'Token mint address',
+          },
+          min_sol: {
+            type: 'number',
+            description: 'Minimum SOL amount to count as whale (default: 10)',
+          },
+          limit: {
+            type: 'number',
+            description: 'Number of transactions to return (default: 10)',
+          },
+        },
+        required: ['mint_address'],
+      },
+    },
+    {
+      name: 'get_swap_quote',
+      description: 'Get Jupiter swap quote - check how much you would get for a swap',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          input_mint: {
+            type: 'string',
+            description: 'Input token mint (use So11111111111111111111111111111111111111112 for SOL)',
+          },
+          output_mint: {
+            type: 'string',
+            description: 'Output token mint address',
+          },
+          amount: {
+            type: 'number',
+            description: 'Amount to swap (in smallest unit, e.g., lamports for SOL)',
+          },
+          slippage: {
+            type: 'number',
+            description: 'Slippage tolerance in percent (default: 1)',
+          },
+        },
+        required: ['input_mint', 'output_mint', 'amount'],
       },
     },
   ],
@@ -397,6 +477,138 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           text += `   🔗 ${pair.dexId}: ${pair.url}\n`;
           text += `   📋 ${pair.tokenAddress}\n\n`;
         }
+        
+        return { content: [{ type: 'text', text }] };
+      }
+
+      case 'check_bundled_launch': {
+        const mintAddress = args?.mint_address as string;
+        if (!mintAddress) {
+          return { content: [{ type: 'text', text: 'Error: mint_address is required' }] };
+        }
+
+        const bundle = await checkBundledLaunch(mintAddress);
+        
+        let text = `🎯 Bundle/Sniper Detection\n\n`;
+        
+        if (bundle.isBundled) {
+          text += `⚠️ BUNDLED LAUNCH DETECTED\n\n`;
+        } else {
+          text += `✅ No obvious bundling detected\n\n`;
+        }
+        
+        text += `📊 Stats:\n`;
+        text += `• Potential bundles: ${bundle.bundleCount}\n`;
+        text += `• Same-block transactions: ${bundle.sameBlockBuys}\n`;
+        text += `• Early buyers: ${bundle.firstBuyersCount}\n\n`;
+        
+        if (bundle.suspiciousWallets.length > 0) {
+          text += `🚨 Suspicious wallets:\n`;
+          for (const wallet of bundle.suspiciousWallets) {
+            text += `• ${wallet.slice(0, 8)}...${wallet.slice(-4)}\n`;
+          }
+          text += '\n';
+        }
+        
+        text += `📝 ${bundle.details}`;
+        
+        return { content: [{ type: 'text', text }] };
+      }
+
+      case 'get_creator_tokens': {
+        const mintAddress = args?.mint_address as string;
+        if (!mintAddress) {
+          return { content: [{ type: 'text', text: 'Error: mint_address is required' }] };
+        }
+
+        const result = await getCreatorTokens(mintAddress);
+        
+        let text = `🕵️ Creator Token History\n\n`;
+        
+        if (!result.creator) {
+          text += `Could not identify creator wallet.`;
+          return { content: [{ type: 'text', text }] };
+        }
+        
+        text += `👤 Creator: ${result.creator.slice(0, 8)}...${result.creator.slice(-4)}\n\n`;
+        
+        if (result.tokens.length === 0) {
+          text += `No other tokens found from this creator.`;
+        } else {
+          text += `📜 Other tokens by this creator:\n\n`;
+          for (const token of result.tokens) {
+            text += `• ${token.symbol} (${token.name})\n`;
+            text += `  Mint: ${token.mint.slice(0, 8)}...\n`;
+            if (token.currentPrice !== undefined) {
+              text += `  Price: $${token.currentPrice.toFixed(8)}\n`;
+            }
+            if (token.isRugged) {
+              text += `  ⚠️ Appears rugged (very low mcap)\n`;
+            }
+            text += '\n';
+          }
+        }
+        
+        return { content: [{ type: 'text', text }] };
+      }
+
+      case 'get_whale_transactions': {
+        const mintAddress = args?.mint_address as string;
+        const minSol = (args?.min_sol as number) || 10;
+        const limit = (args?.limit as number) || 10;
+        
+        if (!mintAddress) {
+          return { content: [{ type: 'text', text: 'Error: mint_address is required' }] };
+        }
+
+        const whales = await getWhaleTransactions(mintAddress, minSol, limit);
+        
+        let text = `🐋 Whale Transactions (>${minSol} SOL)\n\n`;
+        
+        if (whales.length === 0) {
+          text += `No whale transactions found.`;
+          return { content: [{ type: 'text', text }] };
+        }
+        
+        for (const tx of whales) {
+          const emoji = tx.type === 'buy' ? '🟢 BUY' : '🔴 SELL';
+          const date = new Date(tx.timestamp * 1000).toLocaleString();
+          
+          text += `${emoji}\n`;
+          text += `  Wallet: ${tx.wallet.slice(0, 8)}...${tx.wallet.slice(-4)}\n`;
+          text += `  Amount: ${tx.tokenAmount.toLocaleString()} tokens\n`;
+          text += `  Value: ${tx.solAmount.toFixed(2)} SOL`;
+          if (tx.usdValue) {
+            text += ` (~$${tx.usdValue.toLocaleString()})`;
+          }
+          text += `\n  Time: ${date}\n\n`;
+        }
+        
+        return { content: [{ type: 'text', text }] };
+      }
+
+      case 'get_swap_quote': {
+        const inputMint = args?.input_mint as string;
+        const outputMint = args?.output_mint as string;
+        const amount = args?.amount as number;
+        const slippage = (args?.slippage as number) || 1;
+        
+        if (!inputMint || !outputMint || !amount) {
+          return { content: [{ type: 'text', text: 'Error: input_mint, output_mint, and amount are required' }] };
+        }
+
+        const quote = await getSwapQuote(inputMint, outputMint, amount, slippage);
+        
+        if (!quote) {
+          return { content: [{ type: 'text', text: 'Could not get swap quote. Check token addresses.' }] };
+        }
+        
+        let text = `💱 Jupiter Swap Quote\n\n`;
+        text += `📥 Input: ${quote.inputAmount.toFixed(6)}\n`;
+        text += `📤 Output: ${quote.outputAmount.toFixed(6)}\n`;
+        text += `📊 Price Impact: ${quote.priceImpact.toFixed(2)}%\n`;
+        text += `🛤️ Route: ${quote.route}\n`;
+        text += `⚙️ Slippage: ${slippage}%\n`;
         
         return { content: [{ type: 'text', text }] };
       }
