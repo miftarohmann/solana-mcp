@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%);
+      font-family: 'SF Mono', 'Monaco', 'Menlo', monospace;
+      color: #fff;
+      min-height: 100vh;
+      padding: 40px;
+    }
+    .container {
+      max-width: 900px;
+      margin: 0 auto;
+    }
+    .header {
+      text-align: center;
+      margin-bottom: 40px;
+    }
+    .logo {
+      font-size: 48px;
+      margin-bottom: 10px;
+    }
+    h1 {
+      font-size: 36px;
+      background: linear-gradient(90deg, #00d9ff, #9945FF);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      margin-bottom: 10px;
+    }
+    .tagline {
+      color: #888;
+      font-size: 16px;
+    }
+    .terminal {
+      background: #0d1117;
+      border-radius: 12px;
+      overflow: hidden;
+      box-shadow: 0 20px 60px rgba(0,0,0,0.5);
+      margin-bottom: 30px;
+    }
+    .terminal-header {
+      background: #161b22;
+      padding: 12px 16px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .dot { width: 12px; height: 12px; border-radius: 50%; }
+    .dot.red { background: #ff5f56; }
+    .dot.yellow { background: #ffbd2e; }
+    .dot.green { background: #27ca40; }
+    .terminal-title {
+      color: #888;
+      margin-left: 10px;
+      font-size: 13px;
+    }
+    .terminal-body {
+      padding: 20px;
+      font-size: 14px;
+      line-height: 1.6;
+    }
+    .prompt { color: #9945FF; }
+    .command { color: #00d9ff; }
+    .output { color: #8b949e; }
+    .success { color: #27ca40; }
+    .highlight { color: #ffd700; }
+    .tools {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 16px;
+      margin-top: 30px;
+    }
+    .tool {
+      background: rgba(255,255,255,0.05);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 12px;
+      padding: 20px;
+    }
+    .tool-icon { font-size: 24px; margin-bottom: 8px; }
+    .tool-name { font-weight: bold; color: #00d9ff; margin-bottom: 4px; }
+    .tool-desc { color: #888; font-size: 12px; }
+    .badge {
+      display: inline-block;
+      background: linear-gradient(90deg, #9945FF, #00d9ff);
+      padding: 4px 12px;
+      border-radius: 20px;
+      font-size: 11px;
+      margin-top: 20px;
+    }
+    .footer {
+      text-align: center;
+      margin-top: 30px;
+      color: #666;
+      font-size: 12px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div class="logo">🌐</div>
+      <h1>Solana MCP Server</h1>
+      <div class="tagline">Let AI agents query Solana blockchain via MCP protocol</div>
+      <div class="badge">✨ First Solana-specific MCP Server</div>
+    </div>
+
+    <div class="terminal">
+      <div class="terminal-header">
+        <div class="dot red"></div>
+        <div class="dot yellow"></div>
+        <div class="dot green"></div>
+        <span class="terminal-title">~ solana-mcp demo</span>
+      </div>
+      <div class="terminal-body">
+        <div><span class="prompt">❯</span> <span class="command">analyze BONK token</span></div>
+        <br>
+        <div class="output">🔍 <span class="highlight">ANALYZING BONK TOKEN</span></div>
+        <br>
+        <div class="output">Token: <span class="success">Bonk (BONK)</span></div>
+        <div class="output">Price: <span class="highlight">$0.00000878</span></div>
+        <div class="output">Market Cap: <span class="highlight">$780,720,192</span></div>
+        <div class="output">24h Change: <span class="success">+1.75%</span></div>
+        <br>
+        <div class="output">📊 Holder Analysis:</div>
+        <div class="output">   Risk Score: <span class="success">20/100 ✅ Low Risk</span></div>
+        <div class="output">   Top Holder: 14.12%</div>
+        <div class="output">   Distribution: Healthy</div>
+      </div>
+    </div>
+
+    <div class="tools">
+      <div class="tool">
+        <div class="tool-icon">💰</div>
+        <div class="tool-name">get_wallet_balance</div>
+        <div class="tool-desc">Check SOL and token balances for any wallet</div>
+      </div>
+      <div class="tool">
+        <div class="tool-icon">🪙</div>
+        <div class="tool-name">get_token_info</div>
+        <div class="tool-desc">Price, market cap, volume, 24h change</div>
+      </div>
+      <div class="tool">
+        <div class="tool-icon">📈</div>
+        <div class="tool-name">get_recent_trades</div>
+        <div class="tool-desc">Swap history from any wallet</div>
+      </div>
+      <div class="tool">
+        <div class="tool-icon">🔥</div>
+        <div class="tool-name">get_trending_tokens</div>
+        <div class="tool-desc">Currently trending on Solana</div>
+      </div>
+      <div class="tool">
+        <div class="tool-icon">🔍</div>
+        <div class="tool-name">analyze_token</div>
+        <div class="tool-desc">Risk analysis with holder distribution</div>
+      </div>
+      <div class="tool">
+        <div class="tool-icon">🤖</div>
+        <div class="tool-name">MCP Protocol</div>
+        <div class="tool-desc">Works with Claude, GPT, any AI agent</div>
+      </div>
+    </div>
+
+    <div class="footer">
+      Built with TypeScript • Helius API • MCP SDK<br>
+      github.com/miftarohmann/solana-mcp
+    </div>
+  </div>
+</body>
+</html>
