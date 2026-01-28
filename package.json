@@ -1,0 +1,28 @@
+{
+  "name": "solana-mcp",
+  "version": "1.0.0",
+  "description": "MCP Server for Solana - Query wallets, tokens, and trades via AI",
+  "type": "module",
+  "main": "dist/index.js",
+  "bin": {
+    "solana-mcp": "./dist/index.js"
+  },
+  "scripts": {
+    "start": "tsx src/index.ts",
+    "build": "tsc",
+    "dev": "tsx watch src/index.ts"
+  },
+  "keywords": ["solana", "mcp", "ai", "claude", "helius"],
+  "author": "Dynamo",
+  "license": "MIT",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.0.0",
+    "axios": "^1.7.0",
+    "dotenv": "^16.4.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.0.0",
+    "typescript": "^5.0.0"
+  }
+}
