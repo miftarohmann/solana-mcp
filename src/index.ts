@@ -91,7 +91,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     },
     {
       name: 'analyze_token',
-      description: 'Analyze a Solana token for risk factors including holder distribution, concentration, and liquidity',
+      description: 'Comprehensive token risk analysis: mint/freeze authority status, LP lock/burn check, holder distribution, and concentration analysis',
       inputSchema: {
         type: 'object',
         properties: {
@@ -244,24 +244,55 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         if (analysis.token) {
           text += `Token: ${analysis.token.symbol} (${analysis.token.name})\n`;
           if (analysis.token.price) {
-            text += `Price: $${analysis.token.price.toFixed(8)}\n`;
+            const priceStr = analysis.token.price < 0.01 
+              ? analysis.token.price.toFixed(8) 
+              : analysis.token.price.toFixed(4);
+            text += `Price: $${priceStr}`;
+            if (analysis.token.priceChange24h) {
+              const emoji = analysis.token.priceChange24h >= 0 ? '📈' : '📉';
+              text += ` ${emoji} ${analysis.token.priceChange24h.toFixed(1)}%`;
+            }
+            text += '\n';
           }
           if (analysis.token.marketCap) {
             text += `Market Cap: $${analysis.token.marketCap.toLocaleString()}\n`;
           }
         }
         
+        // Safety Checks Section
+        text += `\n🛡️ Safety Checks:\n`;
+        for (const check of analysis.safetyChecks) {
+          const icon = check.passed ? '✅' : '❌';
+          text += `${icon} ${check.check}: ${check.detail}\n`;
+        }
+        
+        // LP Status
+        text += `\n💧 Liquidity:\n`;
+        if (analysis.lpStatus.hasLP) {
+          if (analysis.lpStatus.lpBurned) {
+            text += `✅ LP Burned (${analysis.lpStatus.lpBurnPercentage?.toFixed(1)}%)\n`;
+          } else if (analysis.lpStatus.lpLocked) {
+            text += `✅ LP Locked\n`;
+          } else {
+            text += `⚠️ LP Not Burned/Locked\n`;
+          }
+        } else {
+          text += `❓ No LP detected\n`;
+        }
+        
+        // Holder Distribution
         text += `\n📊 Holder Distribution:\n`;
         text += `Total Holders: ${analysis.holderCount}\n\n`;
         
         if (analysis.topHolders.length > 0) {
-          text += `Top Holders:\n`;
+          text += `Top 5 Holders:\n`;
           for (let i = 0; i < Math.min(5, analysis.topHolders.length); i++) {
             const holder = analysis.topHolders[i];
             text += `${i + 1}. ${holder.address.slice(0, 4)}...${holder.address.slice(-4)}: ${holder.percentage.toFixed(2)}%\n`;
           }
         }
         
+        // Risk Score
         text += `\n⚠️ Risk Score: ${analysis.riskScore}/100`;
         if (analysis.riskScore < 30) {
           text += ' ✅ Low Risk';

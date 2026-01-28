@@ -27,7 +27,17 @@ Instead of manually checking Solscan or writing scripts, just ask your AI:
 | `get_token_info` | Token details: price, market cap, 24h volume, price change |
 | `get_recent_trades` | Recent swaps/trades from a wallet (buy/sell history) |
 | `get_trending_tokens` | Currently trending Solana tokens from DexScreener |
-| `analyze_token` | Risk analysis: holder distribution, concentration, red flags |
+| `analyze_token` | **Full risk analysis** — see below |
+
+### 🛡️ Token Risk Analysis
+
+The `analyze_token` tool performs comprehensive safety checks:
+
+- **Mint Authority** — Can the creator mint more tokens? (rug risk)
+- **Freeze Authority** — Can the creator freeze your tokens?
+- **LP Status** — Is liquidity burned or locked?
+- **Holder Distribution** — Who owns what percentage?
+- **Concentration Risk** — Top holder & top 10 analysis
 
 ## 🚀 Quick Start
 
@@ -145,12 +155,21 @@ Once connected, you can ask your AI:
 
 The `analyze_token` tool checks for red flags:
 
-- **Holder Concentration** — Is one wallet holding 50%+?
-- **Top 10 Distribution** — Do top 10 wallets own 80%+?
-- **Holder Count** — Less than 50 holders = risky
-- **Market Cap** — Very low mcap = higher risk
+**🔐 Authority Checks:**
+- **Mint Authority** — If NOT revoked, creator can mint infinite tokens
+- **Freeze Authority** — If NOT revoked, creator can freeze your holdings
 
-Returns a risk score (0-100) with explanations.
+**💧 Liquidity Checks:**
+- **LP Burned** — Safest option, liquidity can't be pulled
+- **LP Locked** — Good, but check lock duration
+- **LP Unlocked** — Risky, potential rug pull
+
+**👥 Holder Analysis:**
+- **Top Holder %** — >50% = very risky, >20% = moderate risk
+- **Top 10 Total** — >80% = concentrated
+- **Holder Count** — <100 = low distribution
+
+Returns a risk score (0-100) with detailed explanations and safety checklist.
 
 ## 📡 APIs Used
 
