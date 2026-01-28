@@ -12,6 +12,7 @@ import {
   getRecentTrades,
   getTrendingTokens,
   analyzeToken,
+  getNewPairs,
 } from './solana-api.js';
 
 // Create MCP server
@@ -103,6 +104,19 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
         required: ['mint_address'],
       },
     },
+    {
+      name: 'get_new_pairs',
+      description: 'Get recently created token pairs on Solana DEXes - find new tokens that just launched',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          limit: {
+            type: 'number',
+            description: 'Number of pairs to return (default: 10)',
+          },
+        },
+      },
+    },
   ],
 }));
 
@@ -153,22 +167,64 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         let text = `🪙 Token Info: ${token.symbol}\n\n`;
         text += `Name: ${token.name}\n`;
         text += `Address: ${token.address}\n`;
-        text += `Decimals: ${token.decimals}\n`;
+        
+        if (token.isPumpFun) {
+          text += `🎰 Origin: Pump.fun\n`;
+        }
+        
+        if (token.ageHours !== undefined) {
+          if (token.ageHours < 24) {
+            text += `📅 Age: ${token.ageHours.toFixed(1)} hours\n`;
+          } else {
+            text += `📅 Age: ${(token.ageHours / 24).toFixed(1)} days\n`;
+          }
+        }
         
         if (token.price !== undefined) {
-          text += `\n💵 Price: $${token.price.toFixed(token.price < 0.01 ? 8 : 4)}`;
-          if (token.priceChange24h !== undefined) {
-            const emoji = token.priceChange24h >= 0 ? '📈' : '📉';
-            text += ` ${emoji} ${token.priceChange24h.toFixed(2)}% (24h)`;
+          const priceStr = token.price < 0.01 ? token.price.toFixed(8) : token.price.toFixed(4);
+          text += `\n💵 Price: $${priceStr}\n`;
+          
+          // Price changes
+          text += `📊 Changes:\n`;
+          if (token.priceChange5m !== undefined) {
+            const emoji5m = token.priceChange5m >= 0 ? '🟢' : '🔴';
+            text += `  5m: ${emoji5m} ${token.priceChange5m >= 0 ? '+' : ''}${token.priceChange5m.toFixed(1)}%\n`;
           }
-          text += '\n';
+          if (token.priceChange1h !== undefined) {
+            const emoji1h = token.priceChange1h >= 0 ? '🟢' : '🔴';
+            text += `  1h: ${emoji1h} ${token.priceChange1h >= 0 ? '+' : ''}${token.priceChange1h.toFixed(1)}%\n`;
+          }
+          if (token.priceChange6h !== undefined) {
+            const emoji6h = token.priceChange6h >= 0 ? '🟢' : '🔴';
+            text += `  6h: ${emoji6h} ${token.priceChange6h >= 0 ? '+' : ''}${token.priceChange6h.toFixed(1)}%\n`;
+          }
+          if (token.priceChange24h !== undefined) {
+            const emoji24h = token.priceChange24h >= 0 ? '🟢' : '🔴';
+            text += `  24h: ${emoji24h} ${token.priceChange24h >= 0 ? '+' : ''}${token.priceChange24h.toFixed(1)}%\n`;
+          }
         }
         
         if (token.marketCap) {
-          text += `Market Cap: $${token.marketCap.toLocaleString()}\n`;
+          text += `\n📈 Market Cap: $${token.marketCap.toLocaleString()}\n`;
         }
         if (token.volume24h) {
-          text += `Volume (24h): $${token.volume24h.toLocaleString()}\n`;
+          text += `📊 Volume (24h): $${token.volume24h.toLocaleString()}\n`;
+        }
+        
+        // Socials
+        if (token.socials) {
+          text += `\n🔗 Links:\n`;
+          if (token.socials.twitter) text += `  Twitter: ${token.socials.twitter}\n`;
+          if (token.socials.telegram) text += `  Telegram: ${token.socials.telegram}\n`;
+          if (token.socials.website) text += `  Website: ${token.socials.website}\n`;
+        }
+        
+        // DEX Info
+        if (token.dexInfo && token.dexInfo.length > 0) {
+          text += `\n💧 Liquidity:\n`;
+          for (const dex of token.dexInfo) {
+            text += `  ${dex.dexId}: $${dex.liquidity.toLocaleString()}\n`;
+          }
         }
         
         return { content: [{ type: 'text', text }] };
@@ -308,6 +364,38 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           for (const reason of analysis.riskReasons) {
             text += `• ${reason}\n`;
           }
+        }
+        
+        return { content: [{ type: 'text', text }] };
+      }
+
+      case 'get_new_pairs': {
+        const limit = (args?.limit as number) || 10;
+        
+        const pairs = await getNewPairs(limit);
+        
+        if (pairs.length === 0) {
+          return { content: [{ type: 'text', text: 'Could not fetch new pairs' }] };
+        }
+        
+        let text = `🆕 New Token Pairs on Solana\n\n`;
+        
+        for (let i = 0; i < pairs.length; i++) {
+          const pair = pairs[i];
+          const priceStr = pair.price < 0.01 ? pair.price.toFixed(8) : pair.price.toFixed(4);
+          
+          text += `${i + 1}. ${pair.tokenSymbol} (${pair.tokenName})\n`;
+          text += `   ⏰ Age: ${pair.ageMinutes.toFixed(0)} minutes\n`;
+          text += `   💵 Price: $${priceStr}`;
+          if (pair.priceChange5m !== undefined) {
+            const emoji = pair.priceChange5m >= 0 ? '🟢' : '🔴';
+            text += ` ${emoji} ${pair.priceChange5m >= 0 ? '+' : ''}${pair.priceChange5m.toFixed(1)}% (5m)`;
+          }
+          text += '\n';
+          text += `   💧 Liquidity: $${pair.liquidity.toLocaleString()}\n`;
+          text += `   📊 Volume: $${pair.volume24h.toLocaleString()}\n`;
+          text += `   🔗 ${pair.dexId}: ${pair.url}\n`;
+          text += `   📋 ${pair.tokenAddress}\n\n`;
         }
         
         return { content: [{ type: 'text', text }] };

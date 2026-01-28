@@ -24,10 +24,21 @@ Instead of manually checking Solscan or writing scripts, just ask your AI:
 | Tool | Description |
 |------|-------------|
 | `get_wallet_balance` | Get SOL and token balances for any wallet |
-| `get_token_info` | Token details: price, market cap, 24h volume, price change |
+| `get_token_info` | Full token details with price history, socials, DEX liquidity |
 | `get_recent_trades` | Recent swaps/trades from a wallet (buy/sell history) |
 | `get_trending_tokens` | Currently trending Solana tokens from DexScreener |
+| `get_new_pairs` | 🆕 Find newly launched tokens (just listed!) |
 | `analyze_token` | **Full risk analysis** — see below |
+
+### 📊 Enhanced Token Info
+
+The `get_token_info` tool now includes:
+
+- **Price Changes** — 5m, 1h, 6h, 24h price movements
+- **Token Age** — How old is this token?
+- **Pump.fun Detection** — Is this from pump.fun?
+- **Social Links** — Twitter, Telegram, Website
+- **DEX Liquidity** — Breakdown per DEX
 
 ### 🛡️ Token Risk Analysis
 
@@ -36,8 +47,10 @@ The `analyze_token` tool performs comprehensive safety checks:
 - **Mint Authority** — Can the creator mint more tokens? (rug risk)
 - **Freeze Authority** — Can the creator freeze your tokens?
 - **LP Status** — Is liquidity burned or locked?
+- **Token Age** — Newer tokens = higher risk
 - **Holder Distribution** — Who owns what percentage?
 - **Concentration Risk** — Top holder & top 10 analysis
+- **Social Presence** — Does it have Twitter/Telegram?
 
 ## 🚀 Quick Start
 

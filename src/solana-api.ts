@@ -6,6 +6,8 @@ const HELIUS_API = `https://api.helius.xyz/v0`;
 
 // Known addresses
 const SOL_MINT = 'So11111111111111111111111111111111111111112';
+const PUMP_FUN_PROGRAM = '6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P';
+const PUMP_FUN_AUTHORITY = 'Ce6TQqeHC9p8KetsN6JsjHK7UTZk7nasjjnr7XxXp9F1';
 
 // Known LP locker/burn addresses
 const KNOWN_LOCKERS = [
@@ -21,10 +23,27 @@ export interface TokenInfo {
   name: string;
   decimals: number;
   price?: number;
+  priceChange5m?: number;
+  priceChange1h?: number;
+  priceChange6h?: number;
   priceChange24h?: number;
   marketCap?: number;
   volume24h?: number;
   holders?: number;
+  createdAt?: Date;
+  ageHours?: number;
+  isPumpFun?: boolean;
+  socials?: {
+    twitter?: string;
+    telegram?: string;
+    website?: string;
+  };
+  dexInfo?: {
+    dexId: string;
+    pairAddress: string;
+    liquidity: number;
+    url: string;
+  }[];
 }
 
 export interface WalletBalance {
@@ -61,6 +80,22 @@ export interface LPStatus {
   lpLocked: boolean;
   lpLockerAddress?: string;
   lpBurnPercentage?: number;
+}
+
+export interface NewPair {
+  tokenAddress: string;
+  tokenSymbol: string;
+  tokenName: string;
+  pairAddress: string;
+  dexId: string;
+  createdAt: Date;
+  ageMinutes: number;
+  price: number;
+  liquidity: number;
+  volume24h: number;
+  priceChange5m?: number;
+  priceChange1h?: number;
+  url: string;
 }
 
 // Get SOL balance
@@ -144,6 +179,76 @@ export async function getTokenAuthorities(mintAddress: string): Promise<TokenAut
   }
 }
 
+// Check if token is from Pump.fun
+export async function checkPumpFun(mintAddress: string): Promise<boolean> {
+  try {
+    // Get token creation transaction
+    const response = await axios.get(
+      `${HELIUS_API}/addresses/${mintAddress}/transactions`,
+      {
+        params: {
+          'api-key': HELIUS_API_KEY,
+          limit: 1,
+          type: 'UNKNOWN', // Get earliest transactions
+        },
+      }
+    );
+
+    // Check if any transaction involves pump.fun program
+    for (const tx of response.data || []) {
+      const instructions = tx.instructions || [];
+      for (const ix of instructions) {
+        if (ix.programId === PUMP_FUN_PROGRAM) {
+          return true;
+        }
+      }
+      // Also check account keys
+      const accounts = tx.accountData || [];
+      for (const acc of accounts) {
+        if (acc.account === PUMP_FUN_AUTHORITY || acc.account === PUMP_FUN_PROGRAM) {
+          return true;
+        }
+      }
+    }
+
+    // Also check via DexScreener labels
+    const dexResponse = await axios.get(
+      `https://api.dexscreener.com/latest/dex/tokens/${mintAddress}`
+    );
+    const pair = dexResponse.data.pairs?.[0];
+    if (pair?.labels?.includes('pump.fun') || pair?.dexId === 'pumpfun') {
+      return true;
+    }
+
+    return false;
+  } catch (error) {
+    return false;
+  }
+}
+
+// Get token creation date
+export async function getTokenCreationDate(mintAddress: string): Promise<Date | null> {
+  try {
+    const response = await axios.post(HELIUS_RPC, {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'getSignaturesForAddress',
+      params: [mintAddress, { limit: 1 }],
+    });
+
+    const signatures = response.data.result || [];
+    if (signatures.length > 0) {
+      const oldestSig = signatures[signatures.length - 1];
+      if (oldestSig.blockTime) {
+        return new Date(oldestSig.blockTime * 1000);
+      }
+    }
+    return null;
+  } catch (error) {
+    return null;
+  }
+}
+
 // Check LP status (burned/locked)
 export async function checkLPStatus(mintAddress: string): Promise<LPStatus> {
   try {
@@ -186,9 +291,8 @@ export async function checkLPStatus(mintAddress: string): Promise<LPStatus> {
     for (const account of accounts) {
       const holder = account.address;
       const amount = parseInt(account.amount);
-      const percentage = (amount / totalSupply) * 100;
 
-      // Check if burn address (address with all 1s or known burn)
+      // Check if burn address
       if (holder === '1111111111111111111111111111111111111111111' || 
           holder.toLowerCase().includes('burn') ||
           holder === '1nc1nerator11111111111111111111111111111111') {
@@ -217,7 +321,7 @@ export async function checkLPStatus(mintAddress: string): Promise<LPStatus> {
   }
 }
 
-// Get token metadata using DAS API
+// Get token metadata using DAS API with enhanced info
 export async function getTokenInfo(mintAddress: string): Promise<TokenInfo | null> {
   try {
     // Get metadata from Helius DAS
@@ -233,21 +337,64 @@ export async function getTokenInfo(mintAddress: string): Promise<TokenInfo | nul
 
     const metadata = asset.content?.metadata || {};
     
-    // Get price from DexScreener
-    let price, priceChange24h, marketCap, volume24h;
+    // Get price and socials from DexScreener
+    let price, priceChange5m, priceChange1h, priceChange6h, priceChange24h, marketCap, volume24h;
+    let socials: TokenInfo['socials'] = {};
+    let dexInfo: TokenInfo['dexInfo'] = [];
+    let isPumpFun = false;
+
     try {
       const dexResponse = await axios.get(
         `https://api.dexscreener.com/latest/dex/tokens/${mintAddress}`
       );
-      const pair = dexResponse.data.pairs?.[0];
+      
+      const pairs = dexResponse.data.pairs || [];
+      const pair = pairs[0];
+      
       if (pair) {
         price = parseFloat(pair.priceUsd) || 0;
+        priceChange5m = pair.priceChange?.m5 || 0;
+        priceChange1h = pair.priceChange?.h1 || 0;
+        priceChange6h = pair.priceChange?.h6 || 0;
         priceChange24h = pair.priceChange?.h24 || 0;
-        marketCap = pair.marketCap || 0;
+        marketCap = pair.marketCap || pair.fdv || 0;
         volume24h = pair.volume?.h24 || 0;
+        
+        // Check if pump.fun
+        if (pair.labels?.includes('pump.fun') || pair.dexId === 'pumpfun') {
+          isPumpFun = true;
+        }
+
+        // Get socials from info
+        if (pair.info?.socials) {
+          for (const social of pair.info.socials) {
+            if (social.type === 'twitter') socials.twitter = social.url;
+            if (social.type === 'telegram') socials.telegram = social.url;
+          }
+        }
+        if (pair.info?.websites?.[0]) {
+          socials.website = pair.info.websites[0].url;
+        }
+
+        // Get DEX breakdown
+        for (const p of pairs.slice(0, 5)) {
+          dexInfo.push({
+            dexId: p.dexId,
+            pairAddress: p.pairAddress,
+            liquidity: p.liquidity?.usd || 0,
+            url: p.url,
+          });
+        }
       }
     } catch (e) {
       // Price fetch failed, continue without
+    }
+
+    // Get creation date
+    const createdAt = await getTokenCreationDate(mintAddress);
+    let ageHours: number | undefined;
+    if (createdAt) {
+      ageHours = (Date.now() - createdAt.getTime()) / (1000 * 60 * 60);
     }
 
     return {
@@ -256,9 +403,17 @@ export async function getTokenInfo(mintAddress: string): Promise<TokenInfo | nul
       name: metadata.name || 'Unknown',
       decimals: asset.token_info?.decimals || 9,
       price,
+      priceChange5m,
+      priceChange1h,
+      priceChange6h,
       priceChange24h,
       marketCap,
       volume24h,
+      createdAt: createdAt || undefined,
+      ageHours,
+      isPumpFun,
+      socials: Object.keys(socials).length > 0 ? socials : undefined,
+      dexInfo: dexInfo.length > 0 ? dexInfo : undefined,
     };
   } catch (error) {
     return null;
@@ -381,6 +536,59 @@ export async function getTrendingTokens(limit: number = 10): Promise<TokenInfo[]
   }
 }
 
+// Get new token pairs (recently created)
+export async function getNewPairs(limit: number = 10): Promise<NewPair[]> {
+  try {
+    const response = await axios.get(
+      'https://api.dexscreener.com/token-profiles/latest/v1',
+      { params: { chainId: 'solana' } }
+    );
+
+    const pairs: NewPair[] = [];
+    const now = Date.now();
+
+    for (const item of (response.data || []).slice(0, limit * 2)) {
+      try {
+        // Get more details
+        const detailResponse = await axios.get(
+          `https://api.dexscreener.com/latest/dex/tokens/${item.tokenAddress}`
+        );
+        const pair = detailResponse.data.pairs?.[0];
+        
+        if (pair) {
+          const createdAt = new Date(pair.pairCreatedAt || now);
+          const ageMinutes = (now - createdAt.getTime()) / (1000 * 60);
+          
+          pairs.push({
+            tokenAddress: item.tokenAddress,
+            tokenSymbol: pair.baseToken?.symbol || 'Unknown',
+            tokenName: pair.baseToken?.name || 'Unknown',
+            pairAddress: pair.pairAddress,
+            dexId: pair.dexId,
+            createdAt,
+            ageMinutes,
+            price: parseFloat(pair.priceUsd) || 0,
+            liquidity: pair.liquidity?.usd || 0,
+            volume24h: pair.volume?.h24 || 0,
+            priceChange5m: pair.priceChange?.m5,
+            priceChange1h: pair.priceChange?.h1,
+            url: pair.url,
+          });
+        }
+      } catch (e) {
+        continue;
+      }
+
+      if (pairs.length >= limit) break;
+    }
+
+    // Sort by age (newest first)
+    return pairs.sort((a, b) => a.ageMinutes - b.ageMinutes);
+  } catch (error) {
+    return [];
+  }
+}
+
 // Enhanced token analysis with authority and LP checks
 export async function analyzeToken(mintAddress: string): Promise<{
   token: TokenInfo | null;
@@ -403,16 +611,51 @@ export async function analyzeToken(mintAddress: string): Promise<{
   const safetyChecks: Array<{ check: string; passed: boolean; detail: string }> = [];
   let riskScore = 0;
 
+  // Check if pump.fun token
+  if (token?.isPumpFun) {
+    safetyChecks.push({
+      check: 'Origin',
+      passed: true,
+      detail: 'Pump.fun token',
+    });
+  }
+
+  // Check token age
+  if (token?.ageHours !== undefined) {
+    if (token.ageHours < 1) {
+      riskScore += 15;
+      riskReasons.push(`🆕 Very new token (${token.ageHours.toFixed(1)}h old)`);
+      safetyChecks.push({
+        check: 'Token Age',
+        passed: false,
+        detail: `${token.ageHours.toFixed(1)} hours (very new)`,
+      });
+    } else if (token.ageHours < 24) {
+      riskScore += 5;
+      safetyChecks.push({
+        check: 'Token Age',
+        passed: true,
+        detail: `${token.ageHours.toFixed(1)} hours`,
+      });
+    } else {
+      safetyChecks.push({
+        check: 'Token Age',
+        passed: true,
+        detail: `${(token.ageHours / 24).toFixed(1)} days`,
+      });
+    }
+  }
+
   // Check mint authority
   if (authorities.mintAuthorityRevoked) {
     safetyChecks.push({
       check: 'Mint Authority',
       passed: true,
-      detail: 'Revoked ✓ (cannot mint new tokens)',
+      detail: 'Revoked ✓',
     });
   } else {
     riskScore += 25;
-    riskReasons.push('⚠️ Mint authority NOT revoked - creator can mint more tokens');
+    riskReasons.push('⚠️ Mint authority NOT revoked');
     safetyChecks.push({
       check: 'Mint Authority',
       passed: false,
@@ -425,11 +668,11 @@ export async function analyzeToken(mintAddress: string): Promise<{
     safetyChecks.push({
       check: 'Freeze Authority',
       passed: true,
-      detail: 'Revoked ✓ (cannot freeze holders)',
+      detail: 'Revoked ✓',
     });
   } else {
     riskScore += 20;
-    riskReasons.push('⚠️ Freeze authority NOT revoked - creator can freeze tokens');
+    riskReasons.push('⚠️ Freeze authority NOT revoked');
     safetyChecks.push({
       check: 'Freeze Authority',
       passed: false,
@@ -453,7 +696,7 @@ export async function analyzeToken(mintAddress: string): Promise<{
       });
     } else {
       riskScore += 20;
-      riskReasons.push('⚠️ LP not burned or locked - potential rug risk');
+      riskReasons.push('⚠️ LP not burned or locked');
       safetyChecks.push({
         check: 'LP Status',
         passed: false,
@@ -465,6 +708,23 @@ export async function analyzeToken(mintAddress: string): Promise<{
       check: 'LP Status',
       passed: false,
       detail: 'No LP found',
+    });
+  }
+
+  // Check socials
+  if (token?.socials) {
+    const socialCount = Object.keys(token.socials).length;
+    safetyChecks.push({
+      check: 'Socials',
+      passed: socialCount >= 2,
+      detail: socialCount >= 2 ? `${socialCount} links found` : `Only ${socialCount} link`,
+    });
+  } else {
+    riskScore += 5;
+    safetyChecks.push({
+      check: 'Socials',
+      passed: false,
+      detail: 'No socials found',
     });
   }
 
@@ -497,7 +757,7 @@ export async function analyzeToken(mintAddress: string): Promise<{
 
     if (top1 > 50) {
       riskScore += 25;
-      riskReasons.push(`🚨 Top holder owns ${top1.toFixed(1)}% (very concentrated)`);
+      riskReasons.push(`🚨 Top holder owns ${top1.toFixed(1)}%`);
       safetyChecks.push({
         check: 'Top Holder',
         passed: false,
@@ -521,7 +781,7 @@ export async function analyzeToken(mintAddress: string): Promise<{
 
     if (top10Total > 80) {
       riskScore += 15;
-      riskReasons.push(`Top 10 holders own ${top10Total.toFixed(1)}%`);
+      riskReasons.push(`Top 10 hold ${top10Total.toFixed(1)}%`);
     }
 
     if (holderCount < 100) {
